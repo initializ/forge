@@ -90,7 +90,7 @@ func (s *UIServer) handleGetWizardMeta(w http.ResponseWriter, _ *http.Request) {
 			Label:       "Keenable",
 			Description: "Keyless-capable web search",
 			EnvVar:      "KEENABLE_API_KEY",
-			Placeholder: "API key (optional)",
+			Placeholder: "keen_… (optional)",
 			KeyOptional: true,
 		},
 	}

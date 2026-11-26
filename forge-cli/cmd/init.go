@@ -1511,22 +1511,22 @@ func buildEnvVars(opts *initOptions) []envVarEntry {
 
 	// Web search provider key if web_search selected
 	if containsStr(opts.BuiltinTools, "web_search") {
-		provider := opts.EnvVars["WEB_SEARCH_PROVIDER"]
-		if provider == "keenable" {
+		switch opts.EnvVars["WEB_SEARCH_PROVIDER"] {
+		case "keenable":
 			// Keenable works without a key (public endpoint), so no
 			// placeholder: only write the key when the user provided one.
 			if val := opts.EnvVars["KEENABLE_API_KEY"]; val != "" {
 				vars = append(vars, envVarEntry{Key: "KEENABLE_API_KEY", Value: val, Comment: "Keenable API key for web_search (optional)"})
 			}
 			vars = append(vars, envVarEntry{Key: "WEB_SEARCH_PROVIDER", Value: "keenable", Comment: "Web search provider"})
-		} else if provider == "perplexity" {
+		case "perplexity":
 			val := opts.EnvVars["PERPLEXITY_API_KEY"]
 			if val == "" {
 				val = "your-perplexity-key-here"
 			}
 			vars = append(vars, envVarEntry{Key: "PERPLEXITY_API_KEY", Value: val, Comment: "Perplexity API key for web_search"})
 			vars = append(vars, envVarEntry{Key: "WEB_SEARCH_PROVIDER", Value: "perplexity", Comment: "Web search provider"})
-		} else {
+		default:
 			// Default to Tavily
 			val := opts.EnvVars["TAVILY_API_KEY"]
 			if val == "" {

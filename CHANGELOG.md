@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Vault KV v2 secrets provider** (`secrets.providers: [vault]`). Loads
+  a startup snapshot using Vault JWT login or a Vault token. Supports
+  the Initializ projected workload token, Vault namespaces, and explicit
+  field mappings. Startup fails if Vault cannot load unless
+  `secrets.vault.fail_open` is enabled.
+
 ## v0.20.1 — Packaging fix (2026-11-04)
 
 ### Fixed

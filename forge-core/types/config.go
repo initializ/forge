@@ -978,8 +978,31 @@ type K8sSchedulerConfig struct {
 
 // SecretsConfig configures secret management providers.
 type SecretsConfig struct {
-	Providers []string `yaml:"providers,omitempty"` // e.g. ["env"], ["encrypted-file","env"]
-	Path      string   `yaml:"path,omitempty"`      // encrypted file path, default ~/.forge/secrets.enc
+	Providers []string            `yaml:"providers,omitempty"` // e.g. ["env"], ["encrypted-file","env"]
+	Path      string              `yaml:"path,omitempty"`      // encrypted file path, default ~/.forge/secrets.enc
+	Vault     *VaultSecretsConfig `yaml:"vault,omitempty"`
+}
+
+// VaultSecretsConfig configures a Vault KV v2 secrets snapshot.
+type VaultSecretsConfig struct {
+	Address   string            `yaml:"address,omitempty"`
+	Namespace string            `yaml:"namespace,omitempty"`
+	Mount     string            `yaml:"mount,omitempty"`
+	Paths     []string          `yaml:"paths,omitempty"`
+	KeyPrefix string            `yaml:"key_prefix,omitempty"`
+	Keys      map[string]string `yaml:"keys,omitempty"`
+	Timeout   time.Duration     `yaml:"timeout,omitempty"`
+	FailOpen  bool              `yaml:"fail_open,omitempty"`
+	Auth      VaultAuthConfig   `yaml:"auth,omitempty"`
+}
+
+// VaultAuthConfig selects a Vault authentication method and token source.
+type VaultAuthConfig struct {
+	Method    string `yaml:"method,omitempty"`
+	Mount     string `yaml:"mount,omitempty"`
+	Role      string `yaml:"role,omitempty"`
+	TokenFile string `yaml:"token_file,omitempty"`
+	TokenEnv  string `yaml:"token_env,omitempty"`
 }
 
 // MemoryConfig configures agent memory persistence and compaction.
@@ -1216,6 +1239,13 @@ func ParseForgeConfig(data []byte) (*ForgeConfig, error) {
 	// validate, security.MCPDomains, the build pipeline) sees resolved
 	// values, and the egress allowlist is computed from real hosts.
 	expandMCPEnv(&cfg)
+	if vault := cfg.Secrets.Vault; vault != nil {
+		vault.Address = expandEnvRef(vault.Address)
+		vault.Namespace = expandEnvRef(vault.Namespace)
+		for i, path := range vault.Paths {
+			vault.Paths[i] = expandEnvRef(path)
+		}
+	}
 
 	// Expand ${VAR} in the managed PDP endpoint at load too, so
 	// PdpConfig.Validate() (run at startup) sees the RESOLVED value: an unset

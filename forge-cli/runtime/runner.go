@@ -355,7 +355,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 
 	// Overlay secrets from configured providers
-	if err := r.overlaySecrets(envVars); err != nil {
+	if err := r.overlaySecrets(ctx, envVars); err != nil {
 		return fmt.Errorf("secret validation failed: %w", err)
 	}
 
@@ -5286,8 +5286,11 @@ func secretOverlayKeys(provider secrets.Provider) ([]string, error) {
 // stored as encrypted secrets are loaded without needing a code change here.
 // Existing values are not overwritten. Returns an error if the same secret
 // value is reused across different purpose categories among the builtin keys.
-func (r *Runner) overlaySecrets(envVars map[string]string) error {
-	provider := r.buildSecretProvider()
+func (r *Runner) overlaySecrets(ctx context.Context, envVars map[string]string) error {
+	provider, err := r.buildSecretProvider(ctx)
+	if err != nil {
+		return err
+	}
 	if provider == nil {
 		return nil
 	}
@@ -5373,33 +5376,43 @@ func passphraseFromEnv() func() (string, error) {
 // buildSecretProvider creates a Provider from the config's secrets.providers list.
 // Returns nil if no providers are configured (backward compat: default is env only,
 // which is already handled by the env file loading).
-func (r *Runner) buildSecretProvider() secrets.Provider {
-	providerNames := r.cfg.Config.Secrets.Providers
-	if len(providerNames) == 0 {
-		return nil // no explicit secret providers configured
-	}
+func (r *Runner) buildSecretProvider(ctx context.Context) (secrets.Provider, error) {
+	return buildStartupSecretProvider(ctx, r.cfg.Config, r.cfg.WorkDir, r.logger.Warn, false)
+}
 
-	passCb := passphraseFromEnv()
-
+func buildStartupSecretProvider(ctx context.Context, cfg *types.ForgeConfig, workDir string, warn func(string, map[string]any), envOverlay bool) (secrets.Provider, error) {
 	var providers []secrets.Provider
-	for _, name := range providerNames {
+	for _, name := range cfg.Secrets.Providers {
 		switch name {
 		case "env":
-			providers = append(providers, secrets.NewEnvProvider(""))
+			if !envOverlay {
+				providers = append(providers, secrets.NewEnvProvider(""))
+			}
 		case "encrypted-file":
-			providers = append(providers, viableEncryptedFileProviders(r.cfg.WorkDir, passCb, r.logger.Warn)...)
+			providers = append(providers, viableEncryptedFileProviders(workDir, passphraseFromEnv(), warn)...)
+		case "vault":
+			provider, err := startupVaultProvider(ctx, cfg, warn)
+			if err != nil {
+				return nil, err
+			}
+			if provider != nil {
+				providers = append(providers, provider)
+			}
 		default:
-			r.logger.Warn("unknown secret provider, skipping", map[string]any{"provider": name})
+			if !envOverlay {
+				warn("unknown secret provider, skipping", map[string]any{"provider": name})
+			}
 		}
 	}
 
-	if len(providers) == 0 {
-		return nil
+	switch len(providers) {
+	case 0:
+		return nil, nil
+	case 1:
+		return providers[0], nil
+	default:
+		return secrets.NewChainProvider(providers...), nil
 	}
-	if len(providers) == 1 {
-		return providers[0]
-	}
-	return secrets.NewChainProvider(providers...)
 }
 
 // viableEncryptedFileProviders returns the agent-local and global
@@ -5450,39 +5463,16 @@ func viableEncryptedFileProviders(workDir string, passCb func() (string, error),
 
 // OverlaySecretsToEnv loads secrets from the config's provider chain and sets
 // them in the OS environment so that channel adapters (which use os.Getenv) can
-// access encrypted secrets. Only keys not already set in the env are written.
+// access configured secrets. Only keys not already set in the env are written.
 // workDir is the agent directory used to locate agent-local secrets.
 //
 // Runs before the Runner exists (called from cmd/common.go), so it doesn't
-// have access to the structured logger — warnings about unloadable secret
-// files go to stderr in the same style as other early-startup messages.
-func OverlaySecretsToEnv(cfg *types.ForgeConfig, workDir string) {
-	providerNames := cfg.Secrets.Providers
-	if len(providerNames) == 0 {
-		return
-	}
-
-	passCb := passphraseFromEnv()
-
-	var chain []secrets.Provider
-	for _, name := range providerNames {
-		switch name {
-		case "encrypted-file":
-			chain = append(chain, viableEncryptedFileProviders(workDir, passCb, stderrWarn)...)
-		case "env":
-			// env provider uses os.Getenv — already available, skip
-		}
-	}
-
-	if len(chain) == 0 {
-		return
-	}
-
-	var provider secrets.Provider
-	if len(chain) == 1 {
-		provider = chain[0]
-	} else {
-		provider = secrets.NewChainProvider(chain...)
+// have access to the structured logger. Warnings about unloadable secrets go
+// to stderr in the same style as other early-startup messages.
+func OverlaySecretsToEnv(cfg *types.ForgeConfig, workDir string) error {
+	provider, err := buildStartupSecretProvider(context.Background(), cfg, workDir, stderrWarn, true)
+	if err != nil || provider == nil {
+		return err
 	}
 
 	keys, _ := secretOverlayKeys(provider)
@@ -5495,6 +5485,7 @@ func OverlaySecretsToEnv(cfg *types.ForgeConfig, workDir string) {
 			_ = os.Setenv(key, val)
 		}
 	}
+	return nil
 }
 
 // stderrWarn is a warning sink for code paths that run before the structured

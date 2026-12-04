@@ -252,6 +252,22 @@ secrets:
   providers:                        # Secret providers (order matters)
     - "encrypted-file"              # AES-256-GCM encrypted file
     - "env"                         # Environment variables
+    # - "vault"                     # Opt in to a Vault KV v2 startup snapshot
+  # vault:
+  #   address: "https://vault.example.com"  # Falls back to VAULT_ADDR
+  #   namespace: "team"                     # Falls back to VAULT_NAMESPACE
+  #   mount: "secret"                       # KV v2 mount (default: secret)
+  #   paths: ["agents/my-agent"]            # Required, relative to the mount
+  #   key_prefix: "FORGE_"                  # Match and strip this prefix
+  #   keys: {OPENAI_API_KEY: openai_key}     # Env name to Vault field
+  #   timeout: 10s                          # Per request, 0 selects the default
+  #   fail_open: false                      # Abort startup if Vault fails
+  #   auth:
+  #     method: jwt                         # jwt (default) or token
+  #     mount: jwt                          # JWT auth mount (default: jwt)
+  #     role: forge-agent                   # Required for jwt
+  #     token_file: "/var/run/secrets/vault/token"
+  #     # token_env: "VAULT_TOKEN"          # Alternative to token_file
 
 memory:
   persistence: true                 # Session persistence (default: true)
@@ -312,6 +328,10 @@ observability:                      # OpenTelemetry tracing (off by default)
     redact: true                    # PII redaction posture flag
     capture_content: false          # reserved — Phase 3 ships metadata-only
 ```
+
+## `secrets.vault`
+
+List `vault` in `secrets.providers` to enable the provider. The address must use HTTPS or loopback HTTP. The address, namespace, and paths support `${VAR}` expansion. Paths must be relative to the KV v2 mount, without `..` or a leading `data/`. The timeout accepts Go duration strings from `0s` to `60s`. `0s` selects the 10-second default. With no explicit token source, JWT auth uses the Initializ workload token file and token auth reads `VAULT_TOKEN`. See the auth setup and startup behavior in [Secret Management](../security/secret-management.md#vault-kv-v2).
 
 ## `model.max_tokens` — output token limit
 

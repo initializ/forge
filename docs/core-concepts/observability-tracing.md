@@ -48,6 +48,7 @@ observability:
     redact: true                             # scrub vendor secret tokens when capture_content is on
     capture_content: false                   # opt-in: stamp prompt/completion/tool I/O on spans
     max_content_bytes: 4096                  # per-attribute span content cap
+    message_format: forge                    # use otel for GenAI semantic conventions
 ```
 
 | Field | Type | Default | Notes |
@@ -64,6 +65,7 @@ observability:
 | `redact` | bool | `true` | When `capture_content: true`, scrub vendor secret tokens (Anthropic / OpenAI / GitHub / AWS / Slack / private keys / Telegram) before stamping content attributes. See [Span content capture](#span-content-capture). |
 | `capture_content` | bool | `false` | Stamp prompt / completion / tool I/O as span attributes. Off by default; metadata-only spans ship. See [Span content capture](#span-content-capture). |
 | `max_content_bytes` | int | `4096` | Byte cap for each captured span attribute. Unset or 0 or less keeps 4096. See [Span content capture](#span-content-capture). |
+| `message_format` | string | `forge` | Captured message shape. Set `otel` for OTel GenAI semantic conventions. Values are case-insensitive. |
 
 ## Config precedence
 
@@ -71,7 +73,7 @@ Lowest → highest:
 
 1. Defaults
 2. `observability.tracing` block in `forge.yaml`
-3. `OTEL_*` environment variables (standard SDK names), plus `FORGE_TRACING_MAX_CONTENT_BYTES`
+3. `OTEL_*` environment variables (standard SDK names), plus `FORGE_TRACING_MAX_CONTENT_BYTES` and `FORGE_TRACING_MESSAGE_FORMAT`
 4. CLI flags (`--otel-*`)
 
 A set-but-empty env var does **not** wipe a non-empty yaml field. Absence-of-value is "no override," not "unset."
@@ -91,6 +93,7 @@ A set-but-empty env var does **not** wipe a non-empty yaml field. Absence-of-val
 | `OTEL_TRACES_SAMPLER` | `sampler` |
 | `OTEL_TRACES_SAMPLER_ARG` | `sampler_ratio` |
 | `FORGE_TRACING_MAX_CONTENT_BYTES` | `max_content_bytes` (bytes) |
+| `FORGE_TRACING_MESSAGE_FORMAT` | `message_format` (`forge` or `otel`) |
 
 ### CLI flags
 
@@ -252,9 +255,30 @@ Prompts, completions, tool args, and tool results are **off by default** — Pha
 
 When `capture_content: true` and `redact: true` (the default when capture is on), attribute values pass through a redactor that scrubs the same vendor secret-token shapes the runtime guardrails default rules cover (Anthropic `sk-ant-…`, OpenAI `sk-…`, GitHub `ghp_/gho_/ghs_/github_pat_…`, AWS `AKIA…`, Slack `xoxb-/xoxp-…`, RSA/EC/OPENSSH/PRIVATE key blocks, Telegram bot tokens). Matched values become `[REDACTED]`. Setting `redact: false` is the enterprise raw-capture path — content is stamped verbatim with the byte cap still applied.
 
-Every captured value is byte-capped at **4 KiB** by default (below the 5 KiB attribute soft-cap most backends apply). Set `max_content_bytes` or `FORGE_TRACING_MAX_CONTENT_BYTES` to change it. Empty or invalid env values are ignored, and 0 or less keeps the default. When the input exceeds the cap, the value ends with a `…[truncated:N]` marker where `N` is the original byte length. The marker is **byte-identical** to what the audit payload-capture path emits for the same input, so an operator grepping `[truncated:` across span attributes and audit rows sees aligned output.
+Every captured value is byte-capped at **4 KiB** by default (below the 5 KiB attribute soft-cap most backends apply). Set `max_content_bytes` or `FORGE_TRACING_MAX_CONTENT_BYTES` to change it. Empty or invalid env values are ignored, and 0 or less keeps the default. In `forge` mode, when the input exceeds the cap, the value ends with a `…[truncated:N]` marker where `N` is the original byte length. The marker is **byte-identical** to what the audit payload-capture path emits for the same input, so an operator grepping `[truncated:` across span attributes and audit rows sees aligned output.
 
 **Default posture** (no opt-in): the `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`, `gen_ai.tool.description`, and `gen_ai.tool.definitions` keys are **absent** from spans — not set to empty string. Backends that gate dashboards on "is this key present?" can distinguish "metadata-only by default" from "operator opted in but the field happened to be empty."
+
+### Message formats
+
+With `capture_content: true`, both formats record `gen_ai.input.messages`
+as a JSON string. The default `forge` format uses flat messages.
+
+```json
+[{"role":"user","content":"Check the status."}]
+```
+
+Set `message_format: otel` for messages with typed parts.
+
+```json
+[{"role":"user","parts":[{"type":"text","content":"Check the status."}]}]
+```
+
+In `otel` mode, output messages include `finish_reason`, and providers
+that send system instructions separately use `gen_ai.system_instructions`.
+Truncation shortens fields and drops older messages as needed. Each
+shortened field includes its own truncation marker. Forge falls back to a
+byte cut if the remaining content still cannot fit.
 
 **OTel semconv versioning note**: the GenAI semantic conventions moved from flat-string (`gen_ai.prompt`, `gen_ai.completion`) to structured (`gen_ai.input.messages`, `gen_ai.output.messages`) attributes, and renamed `gen_ai.system` → `gen_ai.provider.name`. Forge emits the **current** structured keys and `gen_ai.provider.name`, and continues to emit the deprecated `gen_ai.system` for one release for compatibility. Backends that only recognize the older attributes should upgrade their semconv mapping or use a span processor to translate.
 

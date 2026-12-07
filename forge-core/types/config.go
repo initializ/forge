@@ -543,6 +543,26 @@ type TracingYAML struct {
 
 	// MaxContentBytes caps each captured span attribute. Nonpositive values use 4096 bytes.
 	MaxContentBytes int `yaml:"max_content_bytes,omitempty"`
+
+	// MessageFormat selects the captured message shape. Defaults to forge.
+	MessageFormat string `yaml:"message_format,omitempty"`
+}
+
+const (
+	TracingMessageFormatForge = "forge"
+	TracingMessageFormatOTel  = "otel"
+)
+
+// ParseTracingMessageFormat normalizes a supported format. Empty selects the default.
+func ParseTracingMessageFormat(value string) (format string, valid bool) {
+	switch strings.ToLower(value) {
+	case "", TracingMessageFormatForge:
+		return TracingMessageFormatForge, true
+	case TracingMessageFormatOTel:
+		return TracingMessageFormatOTel, true
+	default:
+		return TracingMessageFormatForge, false
+	}
 }
 
 // ServerConfig groups A2A-server-side knobs that don't fit elsewhere

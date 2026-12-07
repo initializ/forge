@@ -331,3 +331,24 @@ func TestResolveTracingConfig_MaxContentBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveTracingConfig_MessageFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml, env, want string
+	}{
+		{name: "default", want: "forge"},
+		{name: "yaml case insensitive", yaml: "OtEl", want: "otel"},
+		{name: "explicit forge", yaml: "FORGE", want: "forge"},
+		{name: "unknown yaml", yaml: "other", want: "forge"},
+		{name: "env overrides yaml", yaml: "forge", env: "OTEL", want: "otel"},
+		{name: "unknown env falls back to forge", yaml: "otel", env: "other", want: "forge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FORGE_TRACING_MESSAGE_FORMAT", tc.env)
+			cfg := ResolveTracingConfig(types.TracingYAML{MessageFormat: tc.yaml}, TracingFlags{}, "agent", "", "")
+			if cfg.MessageFormat != tc.want {
+				t.Errorf("MessageFormat = %q, want %q", cfg.MessageFormat, tc.want)
+			}
+		})
+	}
+}

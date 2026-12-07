@@ -16,3 +16,18 @@ observability:
 		t.Errorf("MaxContentBytes = %d, want 8192", got)
 	}
 }
+
+func TestParseForgeConfig_MessageFormat(t *testing.T) {
+	cfg, err := ParseForgeConfig([]byte(`agent_id: tracing-content
+version: 0.1.0
+framework: forge
+observability:
+  tracing:
+    message_format: otel`))
+	if err != nil {
+		t.Fatalf("ParseForgeConfig: %v", err)
+	}
+	if got := cfg.Observability.Tracing.MessageFormat; got != "otel" {
+		t.Errorf("MessageFormat = %q, want otel", got)
+	}
+}

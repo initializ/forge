@@ -871,6 +871,8 @@ at 4 KiB by default (`max_content_bytes` / `FORGE_TRACING_MAX_CONTENT_BYTES`)
 with a `…[truncated:N]` marker byte-identical to the audit payload-capture
 marker, so an operator grepping `[truncated:` across spans and audit rows
 sees aligned output. `redact: false` is the enterprise raw-capture path.
+Set `message_format: otel` or `FORGE_TRACING_MESSAGE_FORMAT=otel` for
+OTel GenAI messages with typed parts. The default is `forge`.
 
 **Read**: `docs/core-concepts/observability-tracing.md`,
 `docs/reference/forge-yaml-schema.md` § `observability.tracing`,
@@ -1070,6 +1072,7 @@ observability:                       # OTel Tracing v1 (#108) — off by default
     redact: true                     # scrub vendor secrets when capture is on
     capture_content: false           # off by default; opt in to span content
     max_content_bytes: 4096          # per-attribute span content cap
+    message_format: forge            # forge or otel
 
 skills:
   path: SKILL.md                     # main agent skill file

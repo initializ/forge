@@ -213,6 +213,9 @@ const (
 	// `gen_ai.completion` flat-string attribute.
 	AttrGenAIOutputMessages = "gen_ai.output.messages"
 
+	// AttrGenAISystemInstructions captures instructions sent separately from chat history.
+	AttrGenAISystemInstructions = "gen_ai.system_instructions"
+
 	// AttrGenAIToolCallArguments is the raw arguments JSON the agent passed
 	// to a tool (semconv `gen_ai.tool.call.arguments`). Set on tool.<name>
 	// spans. Replaces the former `forge.tool.args`.

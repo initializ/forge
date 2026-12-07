@@ -17,6 +17,7 @@ import (
 	"github.com/initializ/forge/forge-core/tools"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // emptyAssistantPlaceholder is the content substituted for an assistant
@@ -396,6 +397,8 @@ func (e *LLMExecutor) Execute(ctx context.Context, task *a2a.Task, msg *a2a.Mess
 		mem.Append(newMsg)
 	}
 
+	e.setSpanMessages(span, observability.AttrGenAIInputMessages, []llm.ChatMessage{newMsg})
+
 	// Build tool definitions
 	var toolDefs []llm.ToolDefinition
 	if e.tools != nil {
@@ -417,7 +420,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, task *a2a.Task, msg *a2a.Mess
 		if defs, err := json.Marshal(toolDefs); err == nil {
 			span.SetAttributes(attribute.String(
 				observability.AttrGenAIToolDefinitions,
-				PrepareSpanContent(string(defs), e.tracingCfg.Redact, DefaultSpanContentCapBytes),
+				PrepareSpanContent(string(defs), e.tracingCfg.Redact, e.tracingCfg.MaxContentBytes),
 			))
 		}
 	}
@@ -516,21 +519,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, task *a2a.Task, msg *a2a.Mess
 			attribute.String(observability.AttrGenAIProviderName, e.provider),
 			attribute.String(observability.AttrGenAIRequestModel, e.modelName),
 		)
-		// Phase 3.5 (#130) — stamp the structured input messages on the
-		// span when CaptureContent is enabled. Runs through the
-		// redact-then-truncate pipeline (PrepareSpanContent) so PII
-		// scrubbing is identical to what audit payload-capture will
-		// emit for the same event. The attribute key matches the
-		// current OTel GenAI semconv (gen_ai.input.messages) which
-		// supersedes the deprecated flat-string `gen_ai.prompt`.
-		if e.tracingCfg.CaptureContent {
-			if prompt := serializeChatMessages(req.Messages); prompt != "" {
-				llmSpan.SetAttributes(attribute.String(
-					observability.AttrGenAIInputMessages,
-					PrepareSpanContent(prompt, e.tracingCfg.Redact, DefaultSpanContentCapBytes),
-				))
-			}
-		}
+		e.setSpanMessages(llmSpan, observability.AttrGenAIInputMessages, req.Messages)
 		resp, err := e.client.Chat(llmCtx, req)
 		llmDuration := time.Since(llmStart)
 		if err != nil {
@@ -597,18 +586,9 @@ func (e *LLMExecutor) Execute(ctx context.Context, task *a2a.Task, msg *a2a.Mess
 		if resp.FinishReason != "" {
 			llmSpan.SetAttributes(attribute.StringSlice(observability.AttrGenAIResponseFinishReasons, []string{resp.FinishReason}))
 		}
-		// Phase 3.5 (#130) — completion stamped after success as a
-		// structured single-element messages array, matching the
-		// current OTel GenAI semconv (gen_ai.output.messages). Empty
-		// content (e.g. tool-call-only assistant turns) yields no
-		// attribute so an absent key remains the "no opt-in" signal.
-		if e.tracingCfg.CaptureContent && resp.Message.Content != "" {
-			if out := serializeChatMessages([]llm.ChatMessage{resp.Message}); out != "" {
-				llmSpan.SetAttributes(attribute.String(
-					observability.AttrGenAIOutputMessages,
-					PrepareSpanContent(out, e.tracingCfg.Redact, DefaultSpanContentCapBytes),
-				))
-			}
+		// Tool-call-only turns carry the calls in tool_calls with empty content, so they are captured too.
+		if resp.Message.Content != "" || len(resp.Message.ToolCalls) > 0 {
+			e.setSpanMessages(llmSpan, observability.AttrGenAIOutputMessages, []llm.ChatMessage{resp.Message})
 		}
 		llmSpan.End()
 
@@ -803,6 +783,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, task *a2a.Task, msg *a2a.Mess
 				resp.Message.Content = "I processed your request but wasn't able to produce a response. Please try again."
 			}
 			e.persistSession(task.ID, mem)
+			e.setSpanMessages(span, observability.AttrGenAIOutputMessages, []llm.ChatMessage{{Role: llm.RoleAssistant, Content: resp.Message.Content}})
 			return e.finalizeResponse(ctx, resp.Message, largeToolOutputs...), nil
 		}
 
@@ -812,6 +793,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, task *a2a.Task, msg *a2a.Mess
 				resp.Message.Content = "I processed your request but wasn't able to produce a response. Please try again."
 			}
 			e.persistSession(task.ID, mem)
+			e.setSpanMessages(span, observability.AttrGenAIOutputMessages, []llm.ChatMessage{{Role: llm.RoleAssistant, Content: resp.Message.Content}})
 			return e.finalizeResponse(ctx, resp.Message, largeToolOutputs...), nil
 		}
 
@@ -893,13 +875,13 @@ func (e *LLMExecutor) Execute(ctx context.Context, task *a2a.Task, msg *a2a.Mess
 				if desc := toolDescByName[tc.Function.Name]; desc != "" {
 					toolSpan.SetAttributes(attribute.String(
 						observability.AttrGenAIToolDescription,
-						PrepareSpanContent(desc, e.tracingCfg.Redact, DefaultSpanContentCapBytes),
+						PrepareSpanContent(desc, e.tracingCfg.Redact, e.tracingCfg.MaxContentBytes),
 					))
 				}
 				if tc.Function.Arguments != "" {
 					toolSpan.SetAttributes(attribute.String(
 						observability.AttrGenAIToolCallArguments,
-						PrepareSpanContent(tc.Function.Arguments, e.tracingCfg.Redact, DefaultSpanContentCapBytes),
+						PrepareSpanContent(tc.Function.Arguments, e.tracingCfg.Redact, e.tracingCfg.MaxContentBytes),
 					))
 				}
 			}
@@ -929,7 +911,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, task *a2a.Task, msg *a2a.Mess
 			if e.tracingCfg.CaptureContent && result != "" {
 				toolSpan.SetAttributes(attribute.String(
 					observability.AttrGenAIToolCallResult,
-					PrepareSpanContent(result, e.tracingCfg.Redact, DefaultSpanContentCapBytes),
+					PrepareSpanContent(result, e.tracingCfg.Redact, e.tracingCfg.MaxContentBytes),
 				))
 			}
 			toolSpan.End()
@@ -1408,6 +1390,22 @@ func llmMessageToA2A(msg llm.ChatMessage, extraParts ...a2a.Part) *a2a.Message {
 	return &a2a.Message{
 		Role:  role,
 		Parts: parts,
+	}
+}
+
+// setSpanMessages stamps a structured messages attribute
+// (gen_ai.input.messages / gen_ai.output.messages, current OTel GenAI
+// semconv, superseding the flat-string gen_ai.prompt / gen_ai.completion)
+// when CaptureContent is enabled (#130). It runs the redact-then-truncate
+// pipeline (PrepareSpanContent), so scrubbing matches what audit
+// payload capture emits for the same event, and caps the value at
+// tracingCfg.MaxContentBytes.
+func (e *LLMExecutor) setSpanMessages(span trace.Span, key string, messages []llm.ChatMessage) {
+	if !e.tracingCfg.CaptureContent {
+		return
+	}
+	if serialized := serializeChatMessages(messages); serialized != "" {
+		span.SetAttributes(attribute.String(key, PrepareSpanContent(serialized, e.tracingCfg.Redact, e.tracingCfg.MaxContentBytes)))
 	}
 }
 

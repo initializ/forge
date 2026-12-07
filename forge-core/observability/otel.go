@@ -139,6 +139,9 @@ type TracingConfig struct {
 	// initiative ruling).
 	Redact         bool
 	CaptureContent bool
+
+	// MaxContentBytes caps each captured span attribute. Nonpositive values use 4096 bytes.
+	MaxContentBytes int
 }
 
 // NewTracerProvider builds a real OTLP-backed sdktrace.TracerProvider

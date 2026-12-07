@@ -540,6 +540,9 @@ type TracingYAML struct {
 	// completion content on spans. Default false (metadata only,
 	// matching the FWS-8 audit posture). Honored by Phase 3.
 	CaptureContent bool `yaml:"capture_content,omitempty"`
+
+	// MaxContentBytes caps each captured span attribute. Nonpositive values use 4096 bytes.
+	MaxContentBytes int `yaml:"max_content_bytes,omitempty"`
 }
 
 // ServerConfig groups A2A-server-side knobs that don't fit elsewhere

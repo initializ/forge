@@ -311,6 +311,7 @@ observability:                      # OpenTelemetry tracing (off by default)
       deployment.environment: prod
     redact: true                    # PII redaction posture flag
     capture_content: false          # reserved — Phase 3 ships metadata-only
+    max_content_bytes: 4096         # per-attribute span content cap
 ```
 
 ## `model.max_tokens` — output token limit
@@ -391,13 +392,14 @@ cross-link, build-time egress).
 | `resource_attrs` | — | Merged with the auto-stamped `service.*` + `forge.runtime.version`. |
 | `redact` | `true` | PII redaction posture flag. |
 | `capture_content` | `false` | Reserved — Phase 3 ships metadata-only spans. |
+| `max_content_bytes` | `4096` | Byte cap for each captured span attribute. Unset or 0 or less keeps 4096. Env override: `FORGE_TRACING_MAX_CONTENT_BYTES`. |
 
 ### Resolution order
 
 Same pattern as `server.rate_limit`:
 
 1. `--otel-*` CLI flags
-2. `OTEL_*` env vars (standard SDK names)
+2. `OTEL_*` env vars (standard SDK names), plus `FORGE_TRACING_MAX_CONTENT_BYTES`
 3. `observability.tracing` block in this file
 4. Built-in defaults (the table above)
 

@@ -306,3 +306,28 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestResolveTracingConfig_MaxContentBytes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml int
+		env  string
+		want int
+	}{
+		{name: "default", want: 4096},
+		{name: "yaml", yaml: 8192, want: 8192},
+		{name: "negative yaml uses default", yaml: -1, want: 4096},
+		{name: "env overrides yaml", yaml: 8192, env: "16384", want: 16384},
+		{name: "zero env resets to default", yaml: 8192, env: "0", want: 4096},
+		{name: "negative env resets to default", yaml: 8192, env: "-1", want: 4096},
+		{name: "invalid env preserves yaml", yaml: 8192, env: "invalid", want: 8192},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FORGE_TRACING_MAX_CONTENT_BYTES", tc.env)
+			cfg := ResolveTracingConfig(types.TracingYAML{MaxContentBytes: tc.yaml}, TracingFlags{}, "agent", "", "")
+			if cfg.MaxContentBytes != tc.want {
+				t.Errorf("MaxContentBytes = %d, want %d", cfg.MaxContentBytes, tc.want)
+			}
+		})
+	}
+}

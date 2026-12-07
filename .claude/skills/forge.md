@@ -856,19 +856,21 @@ Forge-specific attributes use the `forge.*` namespace
 **Default posture is metadata-only.** Prompts, completions, tool
 args, and tool results are NOT stamped on spans unless
 `observability.tracing.capture_content: true` is set (Phase 3.5 /
-#130). When opted-in: `llm.completion` gains `gen_ai.input.messages`
+#130). When opted-in: `agent.execute` gains `gen_ai.input.messages`
+(the current user message) + `gen_ai.output.messages` (the final answer);
+`llm.completion` gains `gen_ai.input.messages`
 (JSON array of role+content sent to the model) +
 `gen_ai.output.messages` (JSON single-element array for the response,
-current OTel GenAI semconv; supersedes the deprecated flat-string
+including tool-call-only responses, current OTel GenAI semconv; supersedes the deprecated flat-string
 `gen_ai.prompt` / `gen_ai.completion`);
 `tool.<name>` gains `forge.tool.args` + `forge.tool.result`.
 Captured values pass through a redactor (vendor secret-token shapes:
 Anthropic / OpenAI / GitHub / AWS / Slack / private keys / Telegram)
 when `redact: true` (default with capture). Each value is byte-capped
-at 4 KiB with a `…[truncated:N]` marker byte-identical to the audit
-payload-capture marker, so an operator grepping `[truncated:` across
-spans and audit rows sees aligned output. `redact: false` is the
-enterprise raw-capture path.
+at 4 KiB by default (`max_content_bytes` / `FORGE_TRACING_MAX_CONTENT_BYTES`)
+with a `…[truncated:N]` marker byte-identical to the audit payload-capture
+marker, so an operator grepping `[truncated:` across spans and audit rows
+sees aligned output. `redact: false` is the enterprise raw-capture path.
 
 **Read**: `docs/core-concepts/observability-tracing.md`,
 `docs/reference/forge-yaml-schema.md` § `observability.tracing`,
@@ -1067,6 +1069,7 @@ observability:                       # OTel Tracing v1 (#108) — off by default
     resource_attrs: { deployment.environment: prod }
     redact: true                     # scrub vendor secrets when capture is on
     capture_content: false           # off by default; opt in to span content
+    max_content_bytes: 4096          # per-attribute span content cap
 
 skills:
   path: SKILL.md                     # main agent skill file

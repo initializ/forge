@@ -69,9 +69,11 @@ func loadAndPrepareConfig(envFilePath string) (*types.ForgeConfig, string, error
 		}
 	}
 
-	// Overlay encrypted secrets into OS environment so channel adapters
+	// Overlay configured secrets into OS environment so channel adapters
 	// (which use os.Getenv via ResolveEnvVars) can access them.
-	runtime.OverlaySecretsToEnv(cfg, workDir)
+	if err := runtime.OverlaySecretsToEnv(cfg, workDir); err != nil {
+		return nil, "", err
+	}
 
 	return cfg, workDir, nil
 }

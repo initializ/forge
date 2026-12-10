@@ -24,8 +24,9 @@ Built-in providers:
 | `sts_assume_role`   | Short-lived AWS creds via STS AssumeRole        | `role_arn` (required), `session_name`, `external_id`, `duration`, `session_policy`, `region`, `endpoint` |
 
 `static` is passthrough — useful as a bootstrap or in tests. Real
-least-privilege posture comes from `sts_assume_role` (or a Vault
-dynamic-secrets provider, tracked as a follow-up).
+least-privilege posture comes from `sts_assume_role`. Forge ships a
+[Vault KV v2 provider](secret-management.md#vault-kv-v2) for startup secrets.
+Per-tool Vault dynamic credentials are a follow-up.
 
 ## Declaring specs in `forge.yaml`
 
@@ -41,7 +42,7 @@ credentials:
       session_name: forge-agent-jit
       duration: 15m
 
-  # kubectl: static passthrough (until a Vault provider ships).
+  # kubectl: static passthrough pending Vault dynamic credentials.
   - tool: cli_execute
     binary: kubectl
     provider: static

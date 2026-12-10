@@ -164,7 +164,9 @@ func TestOverlaySecretsToEnv_CustomSkillKey(t *testing.T) {
 		Secrets: types.SecretsConfig{Providers: []string{"encrypted-file"}},
 	}
 
-	OverlaySecretsToEnv(cfg, workDir)
+	if err := OverlaySecretsToEnv(cfg, workDir); err != nil {
+		t.Fatal(err)
+	}
 
 	// Builtin behavior preserved.
 	if got := os.Getenv(builtinKey); got != builtinVal {
@@ -221,7 +223,9 @@ func TestOverlaySecretsToEnv_StaleGlobalFileDoesNotPoisonChain(t *testing.T) {
 		Secrets: types.SecretsConfig{Providers: []string{"encrypted-file"}},
 	}
 
-	OverlaySecretsToEnv(cfg, workDir)
+	if err := OverlaySecretsToEnv(cfg, workDir); err != nil {
+		t.Fatal(err)
+	}
 
 	// The local file's custom key must reach the OS env even though the
 	// global file failed to decrypt with the project passphrase.

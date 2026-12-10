@@ -2,11 +2,16 @@ package validate
 
 import (
 	"fmt"
+	"maps"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/initializ/forge/forge-core/llm"
 	"github.com/initializ/forge/forge-core/scheduler"
+	"github.com/initializ/forge/forge-core/secrets"
 	"github.com/initializ/forge/forge-core/types"
 )
 
@@ -49,7 +54,7 @@ var (
 	knownFrameworks      = map[string]bool{"forge": true, "crewai": true, "langchain": true, "custom": true}
 	knownEgressProfiles  = map[string]bool{"strict": true, "standard": true, "permissive": true}
 	knownEgressModes     = map[string]bool{"deny-all": true, "allowlist": true, "dev-open": true}
-	knownSecretProviders = map[string]bool{"env": true, "encrypted-file": true}
+	knownSecretProviders = map[string]bool{"env": true, "encrypted-file": true, "vault": true}
 	knownGuardrailTypes  = map[string]bool{
 		"no_pii":                   true,
 		"jailbreak_protection":     true,
@@ -191,9 +196,11 @@ func ValidateForgeConfig(cfg *types.ForgeConfig) *ValidationResult {
 	// Validate secrets config
 	for _, p := range cfg.Secrets.Providers {
 		if !knownSecretProviders[p] {
-			r.Warnings = append(r.Warnings, fmt.Sprintf("unknown secret provider %q (known: env, encrypted-file)", p))
+			r.Warnings = append(r.Warnings, fmt.Sprintf("unknown secret provider %q (known: env, encrypted-file, vault)", p))
 		}
 	}
+
+	validateVaultSecrets(cfg.Secrets, r)
 
 	// Validate schedules config
 	seenScheduleIDs := make(map[string]bool, len(cfg.Schedules))
@@ -247,6 +254,57 @@ func validateStandaloneDelegatedConsent(cfg *types.ForgeConfig, r *ValidationRes
 		}
 		if s.Auth.AuthorizeURL == "" || s.Auth.TokenURL == "" || s.Auth.ClientID == "" {
 			r.Errors = append(r.Errors, prefix+": standalone auth.type=user requires explicit auth.authorize_url, auth.token_url, and auth.client_id (no runtime discovery) — or add a platform block for managed delegation")
+		}
+	}
+}
+
+func validateVaultSecrets(cfg types.SecretsConfig, r *ValidationResult) {
+	vault := cfg.Vault
+	if !slices.Contains(cfg.Providers, "vault") {
+		if vault != nil {
+			r.Warnings = append(r.Warnings, "secrets.vault is ignored unless vault is listed in secrets.providers")
+		}
+		return
+	}
+	if vault == nil {
+		r.Errors = append(r.Errors, "secrets.providers lists vault without a secrets.vault block")
+		return
+	}
+	if len(vault.Paths) == 0 {
+		r.Errors = append(r.Errors, "secrets.vault.paths requires at least one path")
+	}
+	for i, path := range vault.Paths {
+		if !secrets.ValidVaultPath(path) {
+			r.Errors = append(r.Errors, fmt.Sprintf("secrets.vault.paths[%d] must be relative to the mount, without '..' or a leading 'data/'", i))
+		}
+	}
+	address := vault.Address
+	if address == "" {
+		address = os.Getenv("VAULT_ADDR")
+	}
+	if address == "" {
+		r.Warnings = append(r.Warnings, "secrets.vault.address is empty and VAULT_ADDR is unset")
+	} else if !secrets.ValidVaultAddress(address) {
+		r.Errors = append(r.Errors, "secrets.vault.address must use HTTPS or loopback HTTP")
+	}
+	switch vault.Auth.Method {
+	case "", "jwt":
+		if vault.Auth.Role == "" {
+			r.Errors = append(r.Errors, "secrets.vault.auth.role is required for jwt authentication")
+		}
+	case "token":
+	default:
+		r.Errors = append(r.Errors, "secrets.vault.auth.method must be jwt or token")
+	}
+	if vault.Auth.TokenFile != "" && vault.Auth.TokenEnv != "" {
+		r.Errors = append(r.Errors, "secrets.vault.auth.token_file and token_env are mutually exclusive")
+	}
+	if vault.Timeout < 0 || vault.Timeout > time.Minute {
+		r.Errors = append(r.Errors, "secrets.vault.timeout must be between 0 and 60s")
+	}
+	for _, key := range slices.Sorted(maps.Keys(vault.Keys)) {
+		if !secrets.ValidSecretEnvKey(key) {
+			r.Errors = append(r.Errors, fmt.Sprintf("secrets.vault.keys entry %q must be a valid environment variable name", key))
 		}
 	}
 }

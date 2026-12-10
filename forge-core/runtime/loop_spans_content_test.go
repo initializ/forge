@@ -29,10 +29,13 @@ func findAttr(span sdktrace.ReadOnlySpan, key string) (string, bool) {
 	return "", false
 }
 
-// runOnePromptOneCompletion exercises the executor with a single-turn
-// task (no tool calls) so the test focuses on the LLM-span content
-// attributes. Returns the recorded llm.completion span.
 func runOnePromptOneCompletion(t *testing.T, tracingCfg observability.TracingConfig, prompt, completion string) sdktrace.ReadOnlySpan {
+	t.Helper()
+	rec, _ := runContentTrace(t, tracingCfg, prompt, llm.ChatMessage{Role: llm.RoleAssistant, Content: completion}, &mockToolExecutor{})
+	return requireContentSpan(t, rec, "llm.completion")
+}
+
+func runContentTrace(t *testing.T, tracingCfg observability.TracingConfig, prompt string, completion llm.ChatMessage, tools ToolExecutor) (*observability.SpanRecorder, *a2a.Message) {
 	t.Helper()
 
 	tp, rec := observability.NewTestTracerProvider()
@@ -45,7 +48,7 @@ func runOnePromptOneCompletion(t *testing.T, tracingCfg observability.TracingCon
 	client := &mockLLMClient{
 		chatFunc: func(_ context.Context, _ *llm.ChatRequest) (*llm.ChatResponse, error) {
 			return &llm.ChatResponse{
-				Message:      llm.ChatMessage{Role: llm.RoleAssistant, Content: completion},
+				Message:      completion,
 				Usage:        llm.UsageInfo{InputTokens: 50, OutputTokens: 10},
 				FinishReason: "stop",
 			}, nil
@@ -54,22 +57,32 @@ func runOnePromptOneCompletion(t *testing.T, tracingCfg observability.TracingCon
 
 	exec := NewLLMExecutor(LLMExecutorConfig{
 		Client:        client,
-		Tools:         &mockToolExecutor{},
+		Tools:         tools,
+		SystemPrompt:  "system instructions",
 		MaxIterations: 3,
 		ModelName:     "test-model",
 		Provider:      "anthropic",
 		TracingConfig: tracingCfg,
 	})
 
-	task := &a2a.Task{ID: "task-content"}
+	task := &a2a.Task{ID: "task-content", History: []a2a.Message{
+		{Role: a2a.MessageRoleUser, Parts: []a2a.Part{a2a.NewTextPart("previous request")}},
+		{Role: a2a.MessageRoleAgent, Parts: []a2a.Part{a2a.NewTextPart("previous answer")}},
+	}}
 	msg := &a2a.Message{Role: a2a.MessageRoleUser, Parts: []a2a.Part{{Kind: a2a.PartKindText, Text: prompt}}}
-	if _, err := exec.Execute(context.Background(), task, msg); err != nil {
+	answer, err := exec.Execute(context.Background(), task, msg)
+	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 
-	span, ok := rec.FindSpan("llm.completion")
+	return rec, answer
+}
+
+func requireContentSpan(t *testing.T, rec *observability.SpanRecorder, name string) sdktrace.ReadOnlySpan {
+	t.Helper()
+	span, ok := rec.FindSpan(name)
 	if !ok {
-		t.Fatal("missing llm.completion span")
+		t.Fatalf("missing %s span", name)
 	}
 	return span
 }
@@ -162,7 +175,12 @@ func TestExecute_LargePrompt_TruncatesWithSameMarkerAsAudit(t *testing.T) {
 	// the same helper the executor uses to produce that string, then
 	// apply the same cap, and assert byte equality with the span
 	// attribute's value.
-	serialized := serializeChatMessages([]llm.ChatMessage{{Role: llm.RoleUser, Content: bigPrompt}})
+	serialized := serializeChatMessages([]llm.ChatMessage{
+		{Role: llm.RoleSystem, Content: "system instructions"},
+		{Role: llm.RoleUser, Content: "previous request"},
+		{Role: llm.RoleAssistant, Content: "previous answer"},
+		{Role: llm.RoleUser, Content: bigPrompt},
+	})
 	wantTruncated := TruncateForAudit(serialized, DefaultSpanContentCapBytes)
 
 	if got != wantTruncated {
@@ -204,12 +222,7 @@ func TestExecute_CaptureContentTrue_StampsCompletionOnLLMSpan(t *testing.T) {
 	}
 }
 
-// TestExecute_CaptureContentTrue_EmptyCompletion_SkipsAttribute
-// matches the empty-content fast path in PrepareSpanContent and the
-// `resp.Message.Content != ""` guard in loop.go — an assistant turn
-// that returns no text (e.g. a tool-call-only response) should NOT
-// stamp an empty completion attribute. Empty completion = no
-// completion = no attribute.
+// An assistant reply with neither text nor tool calls omits the output attribute.
 func TestExecute_CaptureContentTrue_EmptyCompletion_SkipsAttribute(t *testing.T) {
 	cfg := observability.TracingConfig{CaptureContent: true, Redact: false}
 	span := runOnePromptOneCompletion(t, cfg, "question", "")
@@ -327,5 +340,79 @@ func TestExecute_CaptureContentFalse_NoToolContentAttributes(t *testing.T) {
 	}
 	if _, ok := findAttr(span, observability.AttrGenAIToolCallResult); ok {
 		t.Errorf("CaptureContent=false must not set gen_ai.tool.call.result")
+	}
+}
+
+func TestExecute_CaptureContentTrue_ToolCallOnlyCompletion(t *testing.T) {
+	call := llm.ToolCall{ID: "call_1", Type: "function", Function: llm.FunctionCall{
+		Name: "lookup", Arguments: `{"query":"status"}`,
+	}}
+	rec, answer := runContentTrace(t, observability.TracingConfig{CaptureContent: true}, "look it up",
+		llm.ChatMessage{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{call}}, nil)
+	span := requireContentSpan(t, rec, "llm.completion")
+	raw, _ := findAttr(span, observability.AttrGenAIOutputMessages)
+	var messages []llm.ChatMessage
+	if err := json.Unmarshal([]byte(raw), &messages); err != nil {
+		t.Fatalf("decode completion messages %q: %v", raw, err)
+	}
+	if len(messages) != 1 || len(messages[0].ToolCalls) != 1 || messages[0].ToolCalls[0] != call {
+		t.Fatalf("completion messages = %s, want tool call %+v", raw, call)
+	}
+
+	span = requireContentSpan(t, rec, "agent.execute")
+	got, _ := findAttr(span, observability.AttrGenAIOutputMessages)
+	want := serializeChatMessages([]llm.ChatMessage{{Role: llm.RoleAssistant, Content: answer.PromptText()}})
+	if got != want || answer.PromptText() == "" {
+		t.Errorf("agent output = %q, want canned answer %q", got, want)
+	}
+}
+
+func TestExecute_AgentSpanMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		capture bool
+		reply   string
+	}{
+		{name: "enabled", capture: true, reply: "answer with " + awsKeyFixture},
+		{name: "empty reply fallback", capture: true},
+		{name: "disabled", reply: "answer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := observability.TracingConfig{CaptureContent: tc.capture, Redact: true}
+			prompt := "new request with " + awsKeyFixture
+			rec, answer := runContentTrace(t, cfg, prompt, llm.ChatMessage{Role: llm.RoleAssistant, Content: tc.reply}, &mockToolExecutor{})
+			span := requireContentSpan(t, rec, "agent.execute")
+			for _, attr := range []struct {
+				key     string
+				message llm.ChatMessage
+			}{
+				{observability.AttrGenAIInputMessages, llm.ChatMessage{Role: llm.RoleUser, Content: prompt}},
+				{observability.AttrGenAIOutputMessages, llm.ChatMessage{Role: llm.RoleAssistant, Content: answer.PromptText()}},
+			} {
+				got, ok := findAttr(span, attr.key)
+				if ok != tc.capture {
+					t.Errorf("%s present = %v, want %v", attr.key, ok, tc.capture)
+				}
+				if tc.capture {
+					want := strings.ReplaceAll(serializeChatMessages([]llm.ChatMessage{attr.message}), awsKeyFixture, RedactionMarker)
+					if got != want {
+						t.Errorf("%s = %q, want %q", attr.key, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestExecute_RaisedSpanContentCap(t *testing.T) {
+	prompt := strings.Repeat("x", 5000)
+	cfg := observability.TracingConfig{CaptureContent: true, MaxContentBytes: 8192}
+	rec, _ := runContentTrace(t, cfg, prompt, llm.ChatMessage{Role: llm.RoleAssistant, Content: "done"}, &mockToolExecutor{})
+	for _, name := range []string{"llm.completion", "agent.execute"} {
+		span := requireContentSpan(t, rec, name)
+		got, _ := findAttr(span, observability.AttrGenAIInputMessages)
+		if !strings.Contains(got, prompt) || strings.Contains(got, "[truncated:") {
+			t.Errorf("%s did not capture the full %d-byte prompt (attribute length %d)", name, len(prompt), len(got))
+		}
 	}
 }

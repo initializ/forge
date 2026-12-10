@@ -102,6 +102,10 @@ func ValidateForgeConfig(cfg *types.ForgeConfig) *ValidationResult {
 		}
 	}
 
+	if _, valid := types.ParseTracingMessageFormat(cfg.Observability.Tracing.MessageFormat); !valid {
+		r.Errors = append(r.Errors, "observability.tracing.message_format must be forge or otel")
+	}
+
 	if cfg.Model.MaxTokens < 0 {
 		r.Errors = append(r.Errors, "model.max_tokens must be non-negative")
 	}

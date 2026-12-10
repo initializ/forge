@@ -347,3 +347,14 @@ func TestValidateForgeConfig_FallbackMaxTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateForgeConfig_TracingMessageFormat(t *testing.T) {
+	for _, format := range []string{"", "forge", "otel", "OtEl", "other"} {
+		cfg := validConfig()
+		cfg.Observability.Tracing.MessageFormat = format
+		result := ValidateForgeConfig(cfg)
+		if hasSubstr(result.Errors, "observability.tracing.message_format") != (format == "other") {
+			t.Errorf("format %q: validation errors = %v", format, result.Errors)
+		}
+	}
+}

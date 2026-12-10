@@ -513,10 +513,11 @@ then-truncate helper (`runtime.PrepareSpanContent` /
 
 The audit pipeline's byte cap (16 KiB per field, see
 `AuditPayloadCapture.Cap*Bytes`) is intentionally larger than the
-span cap (4 KiB — below the soft attribute-length limit most
-observability backends apply). The two caps are independent: a single
-event may be truncated on the span side and survive intact on the
-audit side. The trailing marker shape is the same either way.
+span cap (4 KiB by default, set with `observability.tracing.max_content_bytes`,
+below the soft attribute-length limit most observability backends apply).
+The two caps are independent: a single event may be truncated on the span
+side and survive intact on the audit side. The trailing marker shape is
+the same either way.
 
 See [Observability — Span content capture](../core-concepts/observability-tracing.md#span-content-capture) for the
 span-side attribute keys and opt-in switches.

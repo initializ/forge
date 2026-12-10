@@ -88,8 +88,9 @@ socket and an HTTP endpoint are set, the socket wins.
 
 ## OpenTelemetry tracing (OTel v1, #108)
 
-Forge honors the standard OpenTelemetry SDK environment variables for
-the `observability.tracing` subsystem. They sit between
+Forge honors the standard OpenTelemetry SDK environment variables,
+plus `FORGE_TRACING_MAX_CONTENT_BYTES` and `FORGE_TRACING_MESSAGE_FORMAT`
+for the `observability.tracing` subsystem. They sit between
 `forge.yaml` and `--otel-*` CLI flags in the precedence stack — env
 overrides yaml, flags override env. A set-but-empty env var does
 **not** wipe a non-empty yaml value (absence-of-value is "no override").
@@ -109,3 +110,5 @@ for the full reference.
 | `OTEL_RESOURCE_ATTRIBUTES` | `resource_attrs` (merged with yaml) |
 | `OTEL_TRACES_SAMPLER` | `sampler` (standard names) |
 | `OTEL_TRACES_SAMPLER_ARG` | `sampler_ratio` |
+| `FORGE_TRACING_MAX_CONTENT_BYTES` | `max_content_bytes` (bytes) |
+| `FORGE_TRACING_MESSAGE_FORMAT` | `message_format` (`forge` or `otel`) |

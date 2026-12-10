@@ -101,7 +101,7 @@ func finishGuardrailSpan(
 		span.SetStatus(codes.Error, violationSummary(res))
 	}
 	if tracingCfg.CaptureContent && content != "" {
-		ev := coreruntime.PrepareSpanContent(content, tracingCfg.Redact, coreruntime.DefaultSpanContentCapBytes)
+		ev := coreruntime.PrepareSpanContent(content, tracingCfg.Redact, tracingCfg.MaxContentBytes)
 		if ev != "" {
 			span.SetAttributes(attribute.String(observability.AttrForgeGuardrailEvidence, ev))
 		}

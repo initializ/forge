@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/initializ/forge/forge-core/observability"
+	coreruntime "github.com/initializ/forge/forge-core/runtime"
 	"github.com/initializ/forge/forge-core/types"
 )
 
@@ -39,6 +40,7 @@ type TracingFlags struct {
 //  2. `observability.tracing:` in forge.yaml (types.TracingYAML)
 //  3. OTEL_* environment variables (the standard ones every OTel SDK
 //     reads — operators arrive with these already in muscle memory)
+//     plus FORGE_TRACING_MAX_CONTENT_BYTES and FORGE_TRACING_MESSAGE_FORMAT
 //  4. CLI flags (--otel-*; a deploy-time override that wins over yaml
 //     and env)
 //
@@ -60,16 +62,18 @@ func ResolveTracingConfig(
 ) observability.TracingConfig {
 	// Start with yaml — it is the most stable source.
 	out := observability.TracingConfig{
-		Enabled:        yamlCfg.Enabled,
-		Endpoint:       yamlCfg.Endpoint,
-		Protocol:       yamlCfg.Protocol,
-		Sampler:        yamlCfg.Sampler,
-		SamplerRatio:   yamlCfg.SamplerRatio,
-		Headers:        copyStringMap(yamlCfg.Headers),
-		Timeout:        yamlCfg.Timeout,
-		ServiceName:    yamlCfg.ServiceName,
-		ResourceAttrs:  copyStringMap(yamlCfg.ResourceAttrs),
-		CaptureContent: yamlCfg.CaptureContent,
+		Enabled:         yamlCfg.Enabled,
+		Endpoint:        yamlCfg.Endpoint,
+		Protocol:        yamlCfg.Protocol,
+		Sampler:         yamlCfg.Sampler,
+		SamplerRatio:    yamlCfg.SamplerRatio,
+		Headers:         copyStringMap(yamlCfg.Headers),
+		Timeout:         yamlCfg.Timeout,
+		ServiceName:     yamlCfg.ServiceName,
+		ResourceAttrs:   copyStringMap(yamlCfg.ResourceAttrs),
+		CaptureContent:  yamlCfg.CaptureContent,
+		MaxContentBytes: yamlCfg.MaxContentBytes,
+		MessageFormat:   yamlCfg.MessageFormat,
 		// Redact defaults true; honor yaml override when present.
 		Redact: yamlCfg.Redact == nil || *yamlCfg.Redact,
 	}
@@ -113,6 +117,10 @@ func ResolveTracingConfig(
 	if out.ServiceName == "" {
 		out.ServiceName = agentID
 	}
+	if out.MaxContentBytes <= 0 {
+		out.MaxContentBytes = coreruntime.DefaultSpanContentCapBytes
+	}
+	out.MessageFormat, _ = types.ParseTracingMessageFormat(out.MessageFormat)
 	out.ServiceVersion = agentVersion
 	out.RuntimeVersion = runtimeVersion
 	return out
@@ -136,7 +144,15 @@ func ResolveTracingConfig(
 //	OTEL_RESOURCE_ATTRIBUTES       csv    → ResourceAttrs (merged with yaml)
 //	OTEL_TRACES_SAMPLER            string → Sampler
 //	OTEL_TRACES_SAMPLER_ARG        float  → SamplerRatio
+//	FORGE_TRACING_MAX_CONTENT_BYTES int   → MaxContentBytes
+//	FORGE_TRACING_MESSAGE_FORMAT   string → MessageFormat
 func applyTracingEnv(cfg *observability.TracingConfig) {
+	if v := os.Getenv("FORGE_TRACING_MESSAGE_FORMAT"); v != "" {
+		cfg.MessageFormat = v
+	}
+	if n, err := strconv.Atoi(os.Getenv("FORGE_TRACING_MAX_CONTENT_BYTES")); err == nil {
+		cfg.MaxContentBytes = n
+	}
 	if v := os.Getenv("OTEL_SDK_DISABLED"); v != "" {
 		if disabled, err := strconv.ParseBool(v); err == nil {
 			cfg.Enabled = !disabled

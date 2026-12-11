@@ -679,6 +679,36 @@ func TestDeriveEgressDomains_Empty(t *testing.T) {
 	}
 }
 
+func TestDeriveEgressDomains_Keenable(t *testing.T) {
+	opts := &initOptions{
+		ModelProvider: "openai",
+		BuiltinTools:  []string{"web_search"},
+		EnvVars:       map[string]string{"WEB_SEARCH_PROVIDER": "keenable"},
+	}
+	got := deriveEgressDomains(opts, nil)
+
+	want := map[string]bool{
+		"api.openai.com":  true,
+		"api.keenable.ai": true,
+	}
+	for _, d := range got {
+		if !want[d] {
+			t.Errorf("unexpected domain %q", d)
+		}
+		delete(want, d)
+	}
+	for d := range want {
+		t.Errorf("missing expected domain %q", d)
+	}
+	for _, bad := range []string{"api.tavily.com", "api.perplexity.ai"} {
+		for _, d := range got {
+			if d == bad {
+				t.Errorf("Keenable provider must not add %q", bad)
+			}
+		}
+	}
+}
+
 // TestDeriveEgressDomains_AuthProviderHostsMerged confirms the wizard
 // re-order invariant: a chosen Auth provider contributes its required
 // hosts (STS for aws_sigv4, AAD authority for azure_ad, etc.) to the
@@ -832,6 +862,51 @@ func TestBuildEnvVars(t *testing.T) {
 	}
 	if !found["GH_TOKEN"] {
 		t.Error("missing GH_TOKEN")
+	}
+}
+
+func TestBuildEnvVars_KeenableKeyless(t *testing.T) {
+	opts := &initOptions{
+		ModelProvider: "openai",
+		BuiltinTools:  []string{"web_search"},
+		EnvVars:       map[string]string{"OPENAI_API_KEY": "sk-test", "WEB_SEARCH_PROVIDER": "keenable"},
+	}
+	vars := buildEnvVars(opts)
+
+	found := make(map[string]string)
+	for _, v := range vars {
+		found[v.Key] = v.Value
+	}
+	if found["WEB_SEARCH_PROVIDER"] != "keenable" {
+		t.Errorf("WEB_SEARCH_PROVIDER = %q, want keenable", found["WEB_SEARCH_PROVIDER"])
+	}
+	if _, ok := found["KEENABLE_API_KEY"]; ok {
+		t.Error("keyless Keenable must not write KEENABLE_API_KEY")
+	}
+	if _, ok := found["TAVILY_API_KEY"]; ok {
+		t.Error("Keenable must not fall back to a Tavily key placeholder")
+	}
+}
+
+func TestBuildEnvVars_KeenableWithKey(t *testing.T) {
+	opts := &initOptions{
+		ModelProvider: "openai",
+		BuiltinTools:  []string{"web_search"},
+		EnvVars: map[string]string{
+			"OPENAI_API_KEY": "sk-test", "WEB_SEARCH_PROVIDER": "keenable", "KEENABLE_API_KEY": "keen-test",
+		},
+	}
+	vars := buildEnvVars(opts)
+
+	found := make(map[string]string)
+	for _, v := range vars {
+		found[v.Key] = v.Value
+	}
+	if found["KEENABLE_API_KEY"] != "keen-test" {
+		t.Errorf("KEENABLE_API_KEY = %q, want keen-test", found["KEENABLE_API_KEY"])
+	}
+	if found["WEB_SEARCH_PROVIDER"] != "keenable" {
+		t.Errorf("WEB_SEARCH_PROVIDER = %q, want keenable", found["WEB_SEARCH_PROVIDER"])
 	}
 }
 
